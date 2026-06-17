@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>سباق اليونيكورن الواقعي السحري مع الصوت 🦄✨</title>
+    <style>
+        body { margin: 0; padding: 0; background: #180d2b; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; user-select: none; }
+        canvas { display: block; margin: 0 auto; background: #261442; box-shadow: 0 0 40px rgba(255, 0, 128, 0.4); }
+        
+        #ui { 
+            position: absolute; 
+            top: 15px; 
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff; 
+            font-size: 16px; 
+            font-weight: bold; 
+            z-index: 10; 
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            padding: 8px 25px;
+            border-radius: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            display: flex;
+            gap: 25px;
+            direction: rtl;
+        }
+        .high-score { color: #ffe600; }
+
+        #gameOverScreen {
+            display: none;
+            position: absolute;
+            top: 45%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(38, 20, 66, 0.95);
+            border: 2px solid #ff73b9;
+            border-radius: 25px;
+            padding: 30px;
+            text-align: center;
+            color: white;
+            z-index: 20;
+            width: 290px;
+            direction: rtl;
+        }
+        #gameOverScreen h2 { margin: 0 0 15px 0; font-size: 26px; color: #ff73b9; }
+        
+        #restartBtn {
+            background: linear-gradient(45deg, #ff409f, #ff73b9);
+            color: white;
+            border: none;
+            padding: 12px 40px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 25px;
+            cursor: pointer;
+            margin-top: 20px;
+            box-shadow: 0 5px 20px rgba(255, 64, 159, 0.5);
+            outline: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div>النقاط: <span id="score">0</span></div>
+        <div class="high-score">الأعلى: <span id="highScore">0</span></div>
+    </div>
+
+    <div id="gameOverScreen">
+        <h2>✨ انتهت الرحلة السحرية</h2>
+        <p>النقاط المحققة: <span id="finalScore">0</span></p>
+        <p>أعلى رقم قياسي: <span id="finalHighScore">0</span></p>
+        <button id="restartBtn" onclick="resetGame()">ركض مجدداً 🔄</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        canvas.width = window.innerWidth > 480 ? 440 : window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let score = 0;
+        let gameOver = false;
+        let gameSpeed = 5.5;
+        let gravity = 0.6;
+        let legCycle = 0;
+        
+        let highScore = localStorage.getItem("unicornHighScore") ? parseInt(localStorage.getItem("unicornHighScore")) : 0;
+        document.getElementById("highScore").innerText = highScore;
+
+        let obstacles = [];
+        let stars = [];
+        let particles = [];
+        let lastObstacleTime = 0;
+
+        const groundY = canvas.height - 120;
+
+        // دالة توليد تأثير صوت القفز السحري برمجياً بدون ملف خارجي
+        function playJumpSound() {
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                osc.type = 'sine'; 
+                // الصوت يبدأ من تردد منخفض ويرتفع بسرعة ليعطي انطباع القفز السحري لليونيكورن
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(600, audioCtx.currentTime + 0.15);
+                
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.15);
+            } catch(e) { console.log("Audio error: ", e); }
+        }
+
+        // دالة توليد صوت الخسارة والارتطام
+        function playCrashSound() {
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+                osc.frequency.linearRampToValueAtTime(80, audioCtx.currentTime + 0.3);
+                
+                gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+                
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.3);
+            } catch(e) { console.log("Audio error: ", e); }
+        }
+
+        for (let i = 0; i < 35; i++) {
+            stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * (groundY - 100),
+                size: Math.random() * 2 + 1,
+                speed: Math.random() * 0.5 + 0.2
+            });
+        }
+
+        const unicorn = {
+            x: 40,
+            y: groundY - 60,
+            width: 65,
+            height: 60,
+            vy: 0,
+            jumpForce: -13.5,
+            isGrounded: true
+        };
+
+        // تفعيل القفز مع تشغيل الصوت فوراً عند لمس الشاشة
+        window.addEventListener("touchstart", function(e) {
+            if (e.target.id === "restartBtn") return;
+            if (unicorn.isGrounded && !gameOver) {
+                unicorn.vy = unicorn.jumpForce;
+                unicorn.isGrounded = false;
+                playJumpSound(); // تشغيل صوت القفزة
+            }
+        });
+
+        function spawnObstacle() {
+            let height = Math.random() * 25 + 25;
+            let width = Math.random() * 10 + 20;
+            obstacles.push({
+                x: canvas.width + 50,
+                y: groundY - height,
+                width: width,
+                height: height,
+                color: Math.random() < 0.5 ? "#ff3377" : "#b833ff"
+            });
+        }
+
+        function update(timestamp) {
+            if (gameOver) return;
+
+            gameSpeed = 5.5 + (score * 0.04);
+            if (gameSpeed > 14) gameSpeed = 14;
+
+            score += 0.12;
+            document.getElementById("score").innerText = Math.floor(score);
+
+            if (unicorn.isGrounded) {
+                legCycle += gameSpeed * 0.07;
+            } else {
+                legCycle = 0.5;
+            }
+
+            if (unicorn.isGrounded && Math.random() > 0.4) {
+                particles.push({
+                    x: unicorn.x + 20,
+                    y: groundY - 5,
+                    vx: -gameSpeed * 0.4,
+                    vy: -Math.random() * 2,
+                    alpha: 0.8,
+                    color: Math.random() < 0.5 ? "#ff94c2" : "#94e2ff"
+                });
+            }
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].x += particles[i].vx;
+                particles[i].y += particles[i].vy;
+                particles[i].alpha -= 0.03;
+                if (particles[i].alpha <= 0) particles.splice(i, 1);
+            }
+
+            unicorn.vy += gravity;
+            unicorn.y += unicorn.vy;
+
+            if (unicorn.y >= groundY - unicorn.height) {
+                unicorn.y = groundY - unicorn.height;
+                unicorn.vy = 0;
+                unicorn.isGrounded = true;
+            }
+
+            for (let star of stars) {
+                star.x -= gameSpeed * star.speed;
+                if (star.x < 0) star.x = canvas.width;
+            }
+
+            if (timestamp - lastObstacleTime > Math.random() * 900 + 1100 / (gameSpeed * 0.12)) {
+                spawnObstacle();
+                lastObstacleTime = timestamp;
+            }
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].x -= gameSpeed;
+
+                if (obstacles[i].x + obstacles[i].width < 0) {
+                    obstacles.splice(i, 1);
+                    continue;
+                }
+
+                if (unicorn.x + 10 < obstacles[i].x + obstacles[i].width &&
+                    unicorn.x + unicorn.width - 10 > obstacles[i].x &&
+                    unicorn.y + 10 < obstacles[i].y + obstacles[i].height &&
+                    unicorn.y + unicorn.height > obstacles[i].y) {
+                    
+                    gameOver = true;
+                    playCrashSound(); // تشغيل صوت الاصطدام
+                    if (Math.floor(score) > highScore) {
+                        highScore = Math.floor(score);
+                        localStorage.setItem("unicornHighScore", highScore);
+                        document.getElementById("highScore").innerText = highScore;
+                    }
+                    document.getElementById("finalScore").innerText = Math.floor(score);
+                    document.getElementById("finalHighScore").innerText = highScore;
+                    document.getElementById("gameOverScreen").style.display = "block";
+                }
+            }
+        }
+
+        function drawUnicornReal(x, y) {
+            ctx.save();
+            ctx.translate(x, y);
+
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = "#ffffff";
+            ctx.fillStyle = "#ffe600"; 
+
+            let frontLegSel = Math.sin(legCycle) * 12;
+            let backLegSel = Math.sin(legCycle + Math.PI) * 12;
+
+            ctx.beginPath(); ctx.moveTo(15, 35); ctx.lineTo(15 + backLegSel, 56); ctx.stroke();
+            ctx.fillRect(13 + backLegSel, 54, 5, 4);
+
+            ctx.beginPath(); ctx.moveTo(45, 35); ctx.lineTo(45 + frontLegSel, 56); ctx.stroke();
+            ctx.fillRect(43 + frontLegSel, 54, 5, 4);
+
+            let tailWav = Math.sin(legCycle * 1.5) * 4;
+            let gradientTail = ctx.createLinearGradient(-15, 20, 5, 40);
+            gradientTail.addColorStop(0, '#ff409f');
+            gradientTail.addColorStop(0.5, '#ba55d3');
+            gradientTail.addColorStop(1, '#4adeff');
+            ctx.fillStyle = gradientTail;
+            ctx.beginPath();
+            ctx.moveTo(5, 20);
+            ctx.bezierCurveTo(-15 + tailWav, 15, -20, 35, -10 + tailWav, 45);
+            ctx.bezierCurveTo(-5, 35, -2, 25, 5, 20);
+            ctx.fill();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(15, 25, 12, 0, Math.PI * 2);
+            ctx.arc(40, 25, 12, 0, Math.PI * 2);
+            ctx.fillRect(15, 13, 25, 24);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(35, 20); ctx.lineTo(47, -3); ctx.lineTo(55, 5); ctx.lineTo(43, 25);
+            ctx.closePath();
+            ctx.fill();
+
+            let maneWav = Math.sin(legCycle) * 2;
+            ctx.fillStyle = "#ff409f";
+            ctx.beginPath();
+            ctx.moveTo(36, 15);
+            ctx.quadraticCurveTo(27 + maneWav, 0, 43, -5);
+            ctx.quadraticCurveTo(41, 8, 45, 18);
+            ctx.fill();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(50, -3, 6, 0, Math.PI * 2);
+            ctx.fillRect(44, -3, 12, 10);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.moveTo(46, -5); ctx.lineTo(43, -14); ctx.lineTo(50, -5);
+            ctx.fill();
+
+            ctx.fillStyle = "#ffe600";
+            ctx.beginPath();
+            ctx.moveTo(52, -6); ctx.lineTo(65, -22); ctx.lineTo(56, -2);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = "#ff2e93";
+            ctx.beginPath(); ctx.arc(50, -3, 2, 0, Math.PI * 2); ctx.fill(); 
+
+            ctx.restore();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = "#261442";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            for (let star of stars) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${Math.random() * 0.4 + 0.6})`;
+                ctx.beginPath();
+                ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.fillStyle = "#ff73b9"; 
+            ctx.fillRect(0, groundY, canvas.width, canvas.height - groundY);
+            ctx.fillStyle = "#ff409f"; 
+            ctx.fillRect(0, groundY, canvas.width, 6);
+            ctx.fillStyle = "#4adeff"; 
+            ctx.fillRect(0, groundY - 2, canvas.width, 2);
+
+            for (let p of particles) {
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.alpha;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, Math.random() * 3 + 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1.0; 
+
+            for (let obs of obstacles) {
+                ctx.fillStyle = obs.color;
+                ctx.beginPath();
+                ctx.moveTo(obs.x + obs.width / 2, obs.y);
+                ctx.lineTo(obs.x + obs.width, obs.y + obs.height);
+                ctx.lineTo(obs.x, obs.y + obs.height);
+                ctx.closePath();
+                ctx.fill();
+                
+                ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+                ctx.beginPath();
+                ctx.moveTo(obs.x + obs.width / 2, obs.y + 4);
+                ctx.lineTo(obs.x + obs.width - 3, obs.y + obs.height);
+                ctx.lineTo(obs.x + obs.width / 2, obs.y + obs.height);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            drawUnicornReal(unicorn.x, unicorn.y);
+        }
+
+        function resetGame() {
+            score = 0;
+            gameOver = false;
+            gameSpeed = 5.5;
+            obstacles = [];
+            particles = [];
+            unicorn.y = groundY - unicorn.height;
+            unicorn.vy = 0;
+            unicorn.isGrounded = true;
+            document.getElementById("gameOverScreen").style.display = "none";
+        }
+
+        function gameLoop(timestamp) {
+            update(timestamp);
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
